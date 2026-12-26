@@ -19,8 +19,21 @@ pub struct PropertyChanges {
 }
 
 /// Show the editor for `selected` and return which changes require a re-render.
-pub fn show(ui: &mut egui::Ui, selected: GraphNode, project: &mut Project) -> PropertyChanges {
+pub fn show(
+    ui: &mut egui::Ui,
+    selected: Option<GraphNode>,
+    project: &mut Project,
+) -> PropertyChanges {
     let mut changes = PropertyChanges::default();
+    let Some(selected) = selected else {
+        ui.heading("No node selected");
+        ui.label(
+            RichText::new("Select a node in the Node Graph to edit its parameters.")
+                .small()
+                .color(ui.visuals().weak_text_color()),
+        );
+        return changes;
+    };
 
     ui.heading(selected.label());
     ui.label(

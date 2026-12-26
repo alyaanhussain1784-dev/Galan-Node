@@ -9,6 +9,8 @@ use std::path::Path;
 use galan_node::nodes::{BlendMode, GradeParams, MergeParams, TransformParams, WriteFormat};
 use serde::{Deserialize, Serialize};
 
+use super::node_graph::{default_edges, default_nodes, Edge, NodeInstance};
+
 /// Current project document version written into every saved file.
 pub const PROJECT_SCHEMA_VERSION: u32 = 1;
 /// Human-readable project format marker written into every saved file.
@@ -184,6 +186,14 @@ fn default_project_format() -> String {
     PROJECT_FORMAT.to_string()
 }
 
+fn default_graph_nodes() -> Vec<NodeInstance> {
+    default_nodes()
+}
+
+fn default_graph_edges() -> Vec<Edge> {
+    default_edges()
+}
+
 /// Everything persisted in a Galan-Node project file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -209,6 +219,14 @@ pub struct Project {
     /// Output path and format for the Write node.
     #[serde(default)]
     pub write: WriteSettings,
+    /// Dynamic graph node instances (kind, unique id and fractional canvas
+    /// position). Older files without this field load the default 7-node graph.
+    #[serde(default = "default_graph_nodes")]
+    pub nodes: Vec<NodeInstance>,
+    /// Dynamic directed wires between node ids and input slots. Older files
+    /// without this field load the default 7-wire chain.
+    #[serde(default = "default_graph_edges")]
+    pub edges: Vec<Edge>,
 }
 
 impl Default for Project {
@@ -224,6 +242,8 @@ impl Default for Project {
             merge: MergeSettings::default(),
             transform: TransformSettings::default(),
             write: WriteSettings::default(),
+            nodes: default_graph_nodes(),
+            edges: default_graph_edges(),
         }
     }
 }
@@ -420,5 +440,119 @@ mod tests {
         assert_eq!(project.merge, MergeSettings::default());
         assert_eq!(project.transform, TransformSettings::default());
         assert_eq!(project.write, WriteSettings::default());
+        assert_eq!(project.nodes, default_nodes());
+        assert_eq!(project.edges, default_edges());
+        assert_eq!(project.nodes.len(), 7);
+        assert_eq!(project.edges.len(), 7);
+    }
+
+    #[test]
+    fn dynamic_graph_nodes_positions_and_edges_round_trip_both_extensions() {
+        use super::super::node_graph::GraphNode;
+
+        let nodes = vec![
+            NodeInstance::new(10, GraphNode::Read, [0.12, 0.22]),
+            NodeInstance::new(20, GraphNode::Grade, [0.44, 0.63]),
+            NodeInstance::new(30, GraphNode::Merge, [0.71, 0.33]),
+            NodeInstance::new(40, GraphNode::Viewer, [0.88, 0.81]),
+        ];
+        let edges = vec![
+            Edge {
+                from: 10,
+                to: 20,
+                slot: 0,
+            },
+            Edge {
+                from: 20,
+                to: 30,
+                slot: 1,
+            },
+            Edge {
+                from: 10,
+                to: 30,
+                slot: 0,
+            },
+            Edge {
+                from: 30,
+                to: 40,
+                slot: 0,
+            },
+        ];
+        let project = Project {
+            file_path: "dynamic.exr".to_string(),
+            nodes,
+            edges,
+            ..Project::default()
+        };
+
+        let base = std::env::temp_dir().join(format!(
+            "galan-node-dynamic-graph-test-{}-{}",
+            std::process::id(),
+            0xD1A0u32
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("create temp dir");
+        let nodeproj = base.join("dynamic.nodeproj");
+        let json = base.join("dynamic.json");
+
+        project.save_to_path(&nodeproj).expect("save nodeproj");
+        project.save_to_path(&json).expect("save json");
+        assert_eq!(
+            std::fs::read_to_string(&nodeproj).unwrap(),
+            std::fs::read_to_string(&json).unwrap()
+        );
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&nodeproj).unwrap()).unwrap();
+        assert_eq!(parsed["nodes"].as_array().unwrap().len(), 4);
+        assert_eq!(parsed["nodes"][0]["id"], 10);
+        assert_eq!(parsed["nodes"][0]["kind"], "Read");
+        assert_eq!(parsed["nodes"][1]["position"][0], 0.44);
+        assert_eq!(parsed["nodes"][1]["position"][1], 0.63);
+        assert_eq!(parsed["edges"].as_array().unwrap().len(), 4);
+        assert_eq!(parsed["edges"][1]["from"], 20);
+        assert_eq!(parsed["edges"][1]["to"], 30);
+        assert_eq!(parsed["edges"][1]["slot"], 1);
+
+        let loaded_nodeproj = Project::load_from_path(&nodeproj).expect("load nodeproj");
+        let loaded_json = Project::load_from_path(&json).expect("load json");
+        assert_eq!(loaded_nodeproj, project);
+        assert_eq!(loaded_json, project);
+        assert_eq!(loaded_nodeproj.nodes[2].kind, GraphNode::Merge);
+        assert_eq!(loaded_nodeproj.nodes[2].position, [0.71, 0.33]);
+        assert_eq!(loaded_nodeproj.edges[1].slot, 1);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn node_entries_without_position_default_to_canvas_center() {
+        let json = r#"{
+            "schema_version": 1,
+            "file_path": "",
+            "grade": {
+                "lift": [0.0, 0.0, 0.0, 0.0],
+                "gamma": [1.0, 1.0, 1.0, 1.0],
+                "gain": [1.0, 1.0, 1.0, 1.0],
+                "multiply": [1.0, 1.0, 1.0, 1.0]
+            },
+            "blur_radius": 0.0,
+            "proxy_level": 0,
+            "linear_to_srgb": true,
+            "nodes": [{"id": 7, "kind": "Blur"}],
+            "edges": [{"from": 7, "to": 8}]
+        }"#;
+        let project = Project::from_json(json).expect("parse sparse graph");
+        assert_eq!(project.nodes.len(), 1);
+        assert_eq!(project.nodes[0].id, 7);
+        assert_eq!(project.nodes[0].position, [0.5, 0.5]);
+        assert_eq!(
+            project.edges,
+            vec![Edge {
+                from: 7,
+                to: 8,
+                slot: 0,
+            }]
+        );
     }
 }

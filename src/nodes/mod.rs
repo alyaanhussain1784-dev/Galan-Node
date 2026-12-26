@@ -15,8 +15,12 @@ use crate::core::rect::RectI;
 use crate::graph::{Dag, GraphError, Node, NodeId};
 
 pub mod blur;
+pub mod clamp;
+pub mod color_correct;
+pub mod glow;
 pub mod gpu;
 pub mod grade;
+pub mod invert;
 pub mod merge;
 pub mod read;
 pub mod transform;
@@ -24,8 +28,12 @@ pub mod viewer;
 pub mod write;
 
 pub use blur::{BlurNode, BlurParamsError};
+pub use clamp::{clamp_bytes_cpu, ClampNode, ClampParams};
+pub use color_correct::{color_correct_bytes_cpu, ColorCorrectNode, ColorCorrectParams};
+pub use glow::{glow_bytes_cpu, GlowNode, GlowParams};
 pub use gpu::{GpuContext, GpuError};
 pub use grade::{GradeNode, GradeParams};
+pub use invert::{invert_bytes_cpu, InvertChannels, InvertNode, InvertParams};
 pub use merge::{merge_bytes_cpu, BlendMode, MergeNode, MergeParams};
 pub use read::{ReadError, ReadNode};
 pub use transform::{transform_bytes_cpu, transform_input_roi, TransformNode, TransformParams};
@@ -111,6 +119,25 @@ pub(crate) fn encode_pixels(pixels: &[[f32; 4]]) -> Vec<u8> {
         append_pixel(&mut bytes, pixel);
     }
     bytes
+}
+
+/// Rec.709 linear luminance of an RGB triplet.
+pub(crate) fn rec709_luma(rgb: [f32; 3]) -> f32 {
+    0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+}
+
+/// Sample an optional RGBA32F mask pixel as `clamp(luma(rgb) * alpha, 0, 1)`.
+/// A missing mask (or out-of-range index) defaults to `1.0`.
+pub(crate) fn mask_weight_at(mask: Option<&[u8]>, index: usize) -> f32 {
+    match mask {
+        Some(bytes) if index.saturating_add(1).saturating_mul(16) <= bytes.len() => {
+            let m = pixel_at(bytes, index);
+            let luma = rec709_luma([m[0], m[1], m[2]]);
+            (luma * m[3]).clamp(0.0, 1.0)
+        }
+        Some(_) => 1.0,
+        None => 1.0,
+    }
 }
 
 /// Fetch a pixel by full-resolution global coordinate from a tile buffer.

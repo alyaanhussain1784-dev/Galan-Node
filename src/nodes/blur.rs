@@ -231,34 +231,12 @@ pub fn blur_bytes_cpu(
     let out_width = output_desc.width as usize;
     let out_height = output_desc.height as usize;
 
-    // The horizontal pass intermediate covers the output rect expanded
-    // vertically by radius, clipped to the source rows the input tile actually
-    // supplies. Rows outside the source tile are not zero-valued pixels; the
-    // vertical pass must skip them and renormalize instead of averaging zeros.
-    let expanded_top = i64::from(output_rect.y) - i64::from(radius);
-    let expanded_bottom = i64::from(output_rect.y) + out_height as i64 + i64::from(radius);
-    let source_top = i64::from(input_rect.y);
-    let source_bottom = source_top + i64::from(input_rect.height());
-    let mid_top = expanded_top.max(source_top);
-    let mid_bottom = expanded_bottom.min(source_bottom);
-    if mid_bottom <= mid_top {
+    let Some((mid_rect, mid_height_u32)) =
+        compute_blur_mid_rect(input_rect, output_rect, output_desc, radius)
+    else {
         return vec![0u8; output_desc.byte_size()];
-    }
-    let mid_top_i32 = match i32::try_from(mid_top) {
-        Ok(value) => value,
-        Err(_) => return vec![0u8; output_desc.byte_size()],
     };
-    let mid_height = match usize::try_from(mid_bottom - mid_top) {
-        Ok(value) if value <= i32::MAX as usize => value,
-        _ => return vec![0u8; output_desc.byte_size()],
-    };
-
-    let mid_rect = RectI::new(
-        output_rect.x,
-        mid_top_i32,
-        out_width as i32,
-        mid_height as i32,
-    );
+    let mid_height = mid_height_u32 as usize;
 
     let input_width = input_desc.width as usize;
     let input_height = input_desc.height as usize;
@@ -292,7 +270,37 @@ pub fn blur_bytes_cpu(
     encode_pixels(&vertical)
 }
 
-fn gaussian_weights(radius: i32, sigma: f32) -> Vec<f32> {
+/// Intermediate horizontal-pass rect covering `output_rect` expanded
+/// vertically by `radius`, clipped to the rows supplied by `input_rect`.
+pub(crate) fn compute_blur_mid_rect(
+    input_rect: RectI,
+    output_rect: RectI,
+    output_desc: ImageDesc,
+    radius: i32,
+) -> Option<(RectI, u32)> {
+    let expanded_top = i64::from(output_rect.y) - i64::from(radius);
+    let expanded_bottom =
+        i64::from(output_rect.y) + i64::from(output_desc.height) + i64::from(radius);
+    let source_top = i64::from(input_rect.y);
+    let source_bottom = source_top + i64::from(input_rect.height());
+    let mid_top = expanded_top.max(source_top);
+    let mid_bottom = expanded_bottom.min(source_bottom);
+    if mid_bottom <= mid_top {
+        return None;
+    }
+    let mid_top_i32 = i32::try_from(mid_top).ok()?;
+    let mid_height = u32::try_from(mid_bottom - mid_top).ok()?;
+    let mid_height_i32 = i32::try_from(mid_height).ok()?;
+    let mid_rect = RectI::new(
+        output_rect.x,
+        mid_top_i32,
+        output_desc.width as i32,
+        mid_height_i32,
+    );
+    Some((mid_rect, mid_height))
+}
+
+pub(crate) fn gaussian_weights(radius: i32, sigma: f32) -> Vec<f32> {
     let safe_sigma = sigma.max(1e-4);
     let mut weights = Vec::with_capacity((radius as usize) * 2 + 1);
     for offset in -radius..=radius {
@@ -303,7 +311,7 @@ fn gaussian_weights(radius: i32, sigma: f32) -> Vec<f32> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn blur_axis(
+pub(crate) fn blur_axis(
     source: &[[f32; 4]],
     source_width: usize,
     source_height: usize,

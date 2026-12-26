@@ -15,7 +15,11 @@ use serde::{Deserialize, Serialize};
 pub enum GraphNode {
     Read,
     Grade,
+    ColorCorrect,
     Blur,
+    Glow,
+    Invert,
+    Clamp,
     Merge,
     Transform,
     Write,
@@ -23,10 +27,14 @@ pub enum GraphNode {
 }
 
 impl GraphNode {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 11] = [
         Self::Read,
         Self::Grade,
+        Self::ColorCorrect,
         Self::Blur,
+        Self::Glow,
+        Self::Invert,
+        Self::Clamp,
         Self::Merge,
         Self::Transform,
         Self::Write,
@@ -37,7 +45,11 @@ impl GraphNode {
         match self {
             GraphNode::Read => "Read",
             GraphNode::Grade => "Grade",
+            GraphNode::ColorCorrect => "ColorCorrect",
             GraphNode::Blur => "Blur",
+            GraphNode::Glow => "Glow",
+            GraphNode::Invert => "Invert",
+            GraphNode::Clamp => "Clamp",
             GraphNode::Merge => "Merge",
             GraphNode::Transform => "Transform",
             GraphNode::Write => "Write",
@@ -49,7 +61,11 @@ impl GraphNode {
         match self {
             GraphNode::Read => "Image source",
             GraphNode::Grade => "Lift / Gamma / Gain / Mult",
+            GraphNode::ColorCorrect => "Sat / Contrast / Exp / WB",
             GraphNode::Blur => "Gaussian blur",
+            GraphNode::Glow => "Highlight extract + bloom",
+            GraphNode::Invert => "RGBA / RGB / Alpha invert",
+            GraphNode::Clamp => "Per-channel Min / Max",
             GraphNode::Merge => "Over / Plus / Multiply / Screen",
             GraphNode::Transform => "Translate / Rotate / Scale",
             GraphNode::Write => "PNG / EXR export",
@@ -61,7 +77,11 @@ impl GraphNode {
         match self {
             GraphNode::Read => Color32::from_rgb(52, 110, 190),
             GraphNode::Grade => Color32::from_rgb(190, 120, 44),
+            GraphNode::ColorCorrect => Color32::from_rgb(184, 98, 62),
             GraphNode::Blur => Color32::from_rgb(42, 146, 132),
+            GraphNode::Glow => Color32::from_rgb(204, 154, 52),
+            GraphNode::Invert => Color32::from_rgb(138, 92, 158),
+            GraphNode::Clamp => Color32::from_rgb(92, 136, 98),
             GraphNode::Merge => Color32::from_rgb(166, 66, 102),
             GraphNode::Transform => Color32::from_rgb(86, 122, 172),
             GraphNode::Write => Color32::from_rgb(150, 128, 48),
@@ -73,6 +93,7 @@ impl GraphNode {
     pub const fn input_count(self) -> usize {
         match self {
             GraphNode::Read => 0,
+            GraphNode::ColorCorrect => 2,
             GraphNode::Merge => 3,
             _ => 1,
         }
@@ -99,13 +120,28 @@ impl GraphNode {
             GraphNode::Read => 1,
             GraphNode::Grade => 2,
             GraphNode::Blur => 3,
+            GraphNode::Viewer => 4,
             GraphNode::Merge => 5,
             GraphNode::Transform => 6,
             GraphNode::Write => 7,
-            GraphNode::Viewer => 4,
+            GraphNode::ColorCorrect => 8,
+            GraphNode::Glow => 9,
+            GraphNode::Invert => 10,
+            GraphNode::Clamp => 11,
         }
     }
 }
+
+/// Default seven-node graph order matching [`NODE_POSITIONS`].
+const DEFAULT_NODES: [GraphNode; 7] = [
+    GraphNode::Read,
+    GraphNode::Grade,
+    GraphNode::Blur,
+    GraphNode::Merge,
+    GraphNode::Transform,
+    GraphNode::Write,
+    GraphNode::Viewer,
+];
 
 /// Directed connections drawn between the default node kinds, upstream to
 /// downstream. Kept for compatibility with the original static layout.
@@ -119,7 +155,7 @@ pub const CONNECTIONS: [(GraphNode, GraphNode); 7] = [
     (GraphNode::Write, GraphNode::Viewer),
 ];
 
-/// Fractional layout positions matching [`GraphNode::ALL`].
+/// Fractional layout positions matching [`DEFAULT_NODES`].
 const NODE_POSITIONS: [(f32, f32); 7] = [
     (0.17, 0.20),
     (0.50, 0.20),
@@ -166,7 +202,7 @@ pub struct Edge {
 /// The default seven-node graph layout used for new projects and older
 /// project files that predate dynamic graph persistence.
 pub fn default_nodes() -> Vec<NodeInstance> {
-    GraphNode::ALL
+    DEFAULT_NODES
         .iter()
         .zip(NODE_POSITIONS)
         .map(|(kind, (x, y))| NodeInstance {

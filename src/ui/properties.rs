@@ -3,10 +3,13 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{self, DragValue, Grid, RichText};
-use galan_node::nodes::{BlendMode, WriteFormat};
+use galan_node::nodes::{BlendMode, InvertChannels, WriteFormat};
 
 use super::node_graph::GraphNode;
-use super::project::{GradeSettings, Project, TransformSettings};
+use super::project::{
+    ClampSettings, ColorCorrectSettings, GlowSettings, GradeSettings, InvertSettings, Project,
+    TransformSettings,
+};
 
 /// Signals back to the app when the project parameters need a new evaluation.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -46,7 +49,11 @@ pub fn show(
     match selected {
         GraphNode::Read => show_read(ui, project, &mut changes),
         GraphNode::Grade => show_grade(ui, project, &mut changes),
+        GraphNode::ColorCorrect => show_color_correct(ui, project, &mut changes),
         GraphNode::Blur => show_blur(ui, project, &mut changes),
+        GraphNode::Glow => show_glow(ui, project, &mut changes),
+        GraphNode::Invert => show_invert(ui, project, &mut changes),
+        GraphNode::Clamp => show_clamp(ui, project, &mut changes),
         GraphNode::Merge => show_merge(ui, project, &mut changes),
         GraphNode::Transform => show_transform(ui, project, &mut changes),
         GraphNode::Write => show_write(ui, project, &mut changes),
@@ -147,6 +154,201 @@ fn show_blur(ui: &mut egui::Ui, project: &mut Project, changes: &mut PropertyCha
         "Derived sigma: {:.2} px (scaled by the active proxy level)",
         project.blur_radius * 0.5
     ));
+}
+
+fn sanitize_f32(value: &mut f32, default: f32, min: f32, max: f32) {
+    if !value.is_finite() {
+        *value = default;
+    }
+    *value = value.clamp(min, max);
+}
+
+fn show_color_correct(ui: &mut egui::Ui, project: &mut Project, changes: &mut PropertyChanges) {
+    let mut changed = false;
+
+    ui.label("Exposure (stops)");
+    changed |= ui
+        .add(egui::Slider::new(
+            &mut project.color_correct.exposure,
+            -6.0..=6.0,
+        ))
+        .changed();
+    sanitize_f32(&mut project.color_correct.exposure, 0.0, -20.0, 20.0);
+
+    ui.label("Contrast (0.18 pivot)");
+    changed |= ui
+        .add(egui::Slider::new(
+            &mut project.color_correct.contrast,
+            0.0..=4.0,
+        ))
+        .changed();
+    sanitize_f32(&mut project.color_correct.contrast, 1.0, 0.0, 10.0);
+
+    ui.label("Saturation");
+    changed |= ui
+        .add(egui::Slider::new(
+            &mut project.color_correct.saturation,
+            0.0..=4.0,
+        ))
+        .changed();
+    sanitize_f32(&mut project.color_correct.saturation, 1.0, 0.0, 10.0);
+
+    ui.label("Temperature (cool / warm)");
+    changed |= ui
+        .add(egui::Slider::new(
+            &mut project.color_correct.temperature,
+            -1.0..=1.0,
+        ))
+        .changed();
+    sanitize_f32(&mut project.color_correct.temperature, 0.0, -2.0, 2.0);
+
+    ui.label("Tint (green / magenta)");
+    changed |= ui
+        .add(egui::Slider::new(
+            &mut project.color_correct.tint,
+            -1.0..=1.0,
+        ))
+        .changed();
+    sanitize_f32(&mut project.color_correct.tint, 0.0, -2.0, 2.0);
+
+    if changed {
+        changes.render_changed = true;
+    }
+
+    ui.add_space(8.0);
+    if ui.button("Reset color correct").clicked() {
+        project.color_correct = ColorCorrectSettings::default();
+        changes.render_changed = true;
+    }
+    ui.label(
+        RichText::new(
+            "Slot 0 is the image, slot 1 is an optional mask (luma * alpha). Alpha is preserved.",
+        )
+        .small()
+        .color(ui.visuals().weak_text_color()),
+    );
+}
+
+fn show_glow(ui: &mut egui::Ui, project: &mut Project, changes: &mut PropertyChanges) {
+    let mut changed = false;
+
+    ui.label("Highlight threshold");
+    changed |= ui
+        .add(egui::Slider::new(&mut project.glow.threshold, 0.0..=4.0))
+        .changed();
+    sanitize_f32(&mut project.glow.threshold, 0.8, 0.0, 100.0);
+
+    ui.label("Blur radius (full-resolution pixels)");
+    changed |= ui
+        .add(egui::Slider::new(&mut project.glow.radius, 0.0..=64.0).suffix(" px"))
+        .changed();
+    sanitize_f32(&mut project.glow.radius, 12.0, 0.0, 64.0);
+
+    ui.label("Intensity");
+    changed |= ui
+        .add(egui::Slider::new(&mut project.glow.intensity, 0.0..=5.0))
+        .changed();
+    sanitize_f32(&mut project.glow.intensity, 1.0, 0.0, 20.0);
+
+    ui.label("Mix");
+    changed |= ui
+        .add(egui::Slider::new(&mut project.glow.mix, 0.0..=1.0))
+        .changed();
+    sanitize_f32(&mut project.glow.mix, 1.0, 0.0, 1.0);
+
+    if changed {
+        changes.render_changed = true;
+    }
+
+    ui.add_space(8.0);
+    if ui.button("Reset glow").clicked() {
+        project.glow = GlowSettings::default();
+        changes.render_changed = true;
+    }
+    ui.label(
+        RichText::new("Extracts Rec.709 highlights above threshold, blurs, and adds back.")
+            .small()
+            .color(ui.visuals().weak_text_color()),
+    );
+}
+
+fn show_invert(ui: &mut egui::Ui, project: &mut Project, changes: &mut PropertyChanges) {
+    let mut changed = false;
+
+    ui.label("Channels");
+    egui::ComboBox::from_id_salt("invert_channels")
+        .selected_text(project.invert.channels.label())
+        .show_ui(ui, |ui| {
+            for mode in InvertChannels::ALL {
+                changed |= ui
+                    .selectable_value(&mut project.invert.channels, mode, mode.label())
+                    .changed();
+            }
+        });
+
+    ui.add_space(6.0);
+    ui.label("Mix");
+    changed |= ui
+        .add(egui::Slider::new(&mut project.invert.mix, 0.0..=1.0))
+        .changed();
+    sanitize_f32(&mut project.invert.mix, 1.0, 0.0, 1.0);
+
+    if changed {
+        changes.render_changed = true;
+    }
+
+    ui.add_space(8.0);
+    if ui.button("Reset invert").clicked() {
+        project.invert = InvertSettings::default();
+        changes.render_changed = true;
+    }
+}
+
+fn show_clamp(ui: &mut egui::Ui, project: &mut Project, changes: &mut PropertyChanges) {
+    let mut changed = false;
+
+    ui.label("Per-channel clamp bounds (RGBA)");
+    Grid::new("clamp_parameters_grid")
+        .num_columns(5)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("");
+            for channel in ["R", "G", "B", "A"] {
+                ui.label(RichText::new(channel).strong());
+            }
+            ui.end_row();
+
+            changed |= grade_row(ui, "Min", &mut project.clamp.min, 0.01, -10.0..=10.0);
+            changed |= grade_row(ui, "Max", &mut project.clamp.max, 0.01, -10.0..=10.0);
+        });
+
+    for c in 0..4 {
+        if !project.clamp.min[c].is_finite() {
+            project.clamp.min[c] = 0.0;
+            changed = true;
+        }
+        if !project.clamp.max[c].is_finite() {
+            project.clamp.max[c] = 1.0;
+            changed = true;
+        }
+    }
+
+    ui.add_space(6.0);
+    ui.label("Mix");
+    changed |= ui
+        .add(egui::Slider::new(&mut project.clamp.mix, 0.0..=1.0))
+        .changed();
+    sanitize_f32(&mut project.clamp.mix, 1.0, 0.0, 1.0);
+
+    if changed {
+        changes.render_changed = true;
+    }
+
+    ui.add_space(8.0);
+    if ui.button("Reset clamp").clicked() {
+        project.clamp = ClampSettings::default();
+        changes.render_changed = true;
+    }
 }
 
 fn show_merge(ui: &mut egui::Ui, project: &mut Project, changes: &mut PropertyChanges) {

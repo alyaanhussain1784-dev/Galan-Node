@@ -6,7 +6,8 @@ use eframe::egui::{self, Align2, Color32, RichText};
 use galan_node::core::{ProxyLevel, RectD, RectI, TileCache};
 use galan_node::graph::{Dag, Evaluator, Node, NodeId};
 use galan_node::nodes::{
-    BlurNode, GradeNode, MergeNode, ReadError, ReadNode, TransformNode, Viewer, WriteNode,
+    BlurNode, ClampNode, ColorCorrectNode, GlowNode, GradeNode, InvertNode, MergeNode, ReadError,
+    ReadNode, TransformNode, Viewer, WriteNode,
 };
 
 use ui::node_graph::{self, GraphNode};
@@ -162,6 +163,11 @@ impl GalanApp {
                 GraphNode::Grade => {
                     Box::new(GradeNode::new(id, rod, self.project.grade.to_params()))
                 }
+                GraphNode::ColorCorrect => Box::new(ColorCorrectNode::new(
+                    id,
+                    rod,
+                    self.project.color_correct.to_params(),
+                )),
                 GraphNode::Blur => match BlurNode::new(id, rod, radius) {
                     Ok(node) => Box::new(node),
                     Err(error) => {
@@ -169,6 +175,13 @@ impl GalanApp {
                         return;
                     }
                 },
+                GraphNode::Glow => Box::new(GlowNode::new(id, rod, self.project.glow.to_params())),
+                GraphNode::Invert => {
+                    Box::new(InvertNode::new(id, rod, self.project.invert.to_params()))
+                }
+                GraphNode::Clamp => {
+                    Box::new(ClampNode::new(id, rod, self.project.clamp.to_params()))
+                }
                 GraphNode::Transform => Box::new(TransformNode::new(
                     id,
                     rod,

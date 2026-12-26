@@ -6,7 +6,10 @@
 use std::fmt;
 use std::path::Path;
 
-use galan_node::nodes::{BlendMode, GradeParams, MergeParams, TransformParams, WriteFormat};
+use galan_node::nodes::{
+    BlendMode, ClampParams, ColorCorrectParams, GlowParams, GradeParams, InvertChannels,
+    InvertParams, MergeParams, TransformParams, WriteFormat,
+};
 use serde::{Deserialize, Serialize};
 
 use super::node_graph::{default_edges, default_nodes, Edge, NodeInstance};
@@ -165,6 +168,152 @@ impl From<TransformParams> for TransformSettings {
     }
 }
 
+/// Serializable color-correction parameters matching [`ColorCorrectParams`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColorCorrectSettings {
+    pub saturation: f32,
+    pub contrast: f32,
+    pub exposure: f32,
+    pub temperature: f32,
+    pub tint: f32,
+}
+
+impl Default for ColorCorrectSettings {
+    fn default() -> Self {
+        Self::from(ColorCorrectParams::default())
+    }
+}
+
+impl ColorCorrectSettings {
+    pub fn to_params(self) -> ColorCorrectParams {
+        ColorCorrectParams {
+            saturation: self.saturation,
+            contrast: self.contrast,
+            exposure: self.exposure,
+            temperature: self.temperature,
+            tint: self.tint,
+        }
+    }
+}
+
+impl From<ColorCorrectParams> for ColorCorrectSettings {
+    fn from(params: ColorCorrectParams) -> Self {
+        Self {
+            saturation: params.saturation,
+            contrast: params.contrast,
+            exposure: params.exposure,
+            temperature: params.temperature,
+            tint: params.tint,
+        }
+    }
+}
+
+/// Serializable glow parameters matching [`GlowParams`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GlowSettings {
+    pub threshold: f32,
+    pub radius: f32,
+    pub intensity: f32,
+    pub mix: f32,
+}
+
+impl Default for GlowSettings {
+    fn default() -> Self {
+        Self::from(GlowParams::default())
+    }
+}
+
+impl GlowSettings {
+    pub fn to_params(self) -> GlowParams {
+        GlowParams {
+            threshold: self.threshold,
+            radius: self.radius,
+            intensity: self.intensity,
+            mix: self.mix,
+        }
+    }
+}
+
+impl From<GlowParams> for GlowSettings {
+    fn from(params: GlowParams) -> Self {
+        Self {
+            threshold: params.threshold,
+            radius: params.radius,
+            intensity: params.intensity,
+            mix: params.mix,
+        }
+    }
+}
+
+/// Serializable invert parameters matching [`InvertParams`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InvertSettings {
+    pub channels: InvertChannels,
+    pub mix: f32,
+}
+
+impl Default for InvertSettings {
+    fn default() -> Self {
+        Self::from(InvertParams::default())
+    }
+}
+
+impl InvertSettings {
+    pub fn to_params(self) -> InvertParams {
+        InvertParams {
+            channels: self.channels,
+            mix: self.mix,
+        }
+    }
+}
+
+impl From<InvertParams> for InvertSettings {
+    fn from(params: InvertParams) -> Self {
+        Self {
+            channels: params.channels,
+            mix: params.mix,
+        }
+    }
+}
+
+/// Serializable clamp parameters matching [`ClampParams`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClampSettings {
+    pub min: [f32; 4],
+    pub max: [f32; 4],
+    pub mix: f32,
+}
+
+impl Default for ClampSettings {
+    fn default() -> Self {
+        Self::from(ClampParams::default())
+    }
+}
+
+impl ClampSettings {
+    pub fn to_params(self) -> ClampParams {
+        ClampParams {
+            min: self.min,
+            max: self.max,
+            mix: self.mix,
+        }
+    }
+}
+
+impl From<ClampParams> for ClampSettings {
+    fn from(params: ClampParams) -> Self {
+        Self {
+            min: params.min,
+            max: params.max,
+            mix: params.mix,
+        }
+    }
+}
+
 /// Serializable write/export settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -216,6 +365,18 @@ pub struct Project {
     /// 2D translate / rotate / scale settings.
     #[serde(default)]
     pub transform: TransformSettings,
+    /// ColorCorrect saturation / contrast / exposure / WB settings.
+    #[serde(default)]
+    pub color_correct: ColorCorrectSettings,
+    /// Glow threshold / radius / intensity / mix settings.
+    #[serde(default)]
+    pub glow: GlowSettings,
+    /// Invert channel mode and mix settings.
+    #[serde(default)]
+    pub invert: InvertSettings,
+    /// Clamp per-channel min/max and mix settings.
+    #[serde(default)]
+    pub clamp: ClampSettings,
     /// Output path and format for the Write node.
     #[serde(default)]
     pub write: WriteSettings,
@@ -241,6 +402,10 @@ impl Default for Project {
             linear_to_srgb: true,
             merge: MergeSettings::default(),
             transform: TransformSettings::default(),
+            color_correct: ColorCorrectSettings::default(),
+            glow: GlowSettings::default(),
+            invert: InvertSettings::default(),
+            clamp: ClampSettings::default(),
             write: WriteSettings::default(),
             nodes: default_graph_nodes(),
             edges: default_graph_edges(),
@@ -439,6 +604,10 @@ mod tests {
         assert_eq!(project.format, PROJECT_FORMAT);
         assert_eq!(project.merge, MergeSettings::default());
         assert_eq!(project.transform, TransformSettings::default());
+        assert_eq!(project.color_correct, ColorCorrectSettings::default());
+        assert_eq!(project.glow, GlowSettings::default());
+        assert_eq!(project.invert, InvertSettings::default());
+        assert_eq!(project.clamp, ClampSettings::default());
         assert_eq!(project.write, WriteSettings::default());
         assert_eq!(project.nodes, default_nodes());
         assert_eq!(project.edges, default_edges());
@@ -455,6 +624,10 @@ mod tests {
             NodeInstance::new(20, GraphNode::Grade, [0.44, 0.63]),
             NodeInstance::new(30, GraphNode::Merge, [0.71, 0.33]),
             NodeInstance::new(40, GraphNode::Viewer, [0.88, 0.81]),
+            NodeInstance::new(50, GraphNode::ColorCorrect, [0.3, 0.4]),
+            NodeInstance::new(60, GraphNode::Glow, [0.5, 0.5]),
+            NodeInstance::new(70, GraphNode::Invert, [0.6, 0.6]),
+            NodeInstance::new(80, GraphNode::Clamp, [0.7, 0.7]),
         ];
         let edges = vec![
             Edge {
@@ -480,6 +653,28 @@ mod tests {
         ];
         let project = Project {
             file_path: "dynamic.exr".to_string(),
+            color_correct: ColorCorrectSettings {
+                saturation: 1.25,
+                contrast: 1.15,
+                exposure: 0.5,
+                temperature: -0.2,
+                tint: 0.1,
+            },
+            glow: GlowSettings {
+                threshold: 0.6,
+                radius: 8.0,
+                intensity: 1.4,
+                mix: 0.75,
+            },
+            invert: InvertSettings {
+                channels: InvertChannels::Rgba,
+                mix: 0.8,
+            },
+            clamp: ClampSettings {
+                min: [0.05, 0.0, 0.0, 0.0],
+                max: [0.95, 1.0, 1.0, 1.0],
+                mix: 0.9,
+            },
             nodes,
             edges,
             ..Project::default()
@@ -504,7 +699,7 @@ mod tests {
 
         let parsed: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&nodeproj).unwrap()).unwrap();
-        assert_eq!(parsed["nodes"].as_array().unwrap().len(), 4);
+        assert_eq!(parsed["nodes"].as_array().unwrap().len(), 8);
         assert_eq!(parsed["nodes"][0]["id"], 10);
         assert_eq!(parsed["nodes"][0]["kind"], "Read");
         assert_eq!(parsed["nodes"][1]["position"][0], 0.44);
